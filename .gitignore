@@ -1,0 +1,17 @@
+syntax: glob
+
+.idea/
+
+*.orig
+*.rej
+*~
+
+build/
+build-*/
+build-conda-*/
+
+hwmcc15_live/
+aigs/
+
+.vscode/.cmaketools.json
+.vscode/tags

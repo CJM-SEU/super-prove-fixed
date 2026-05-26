@@ -1,0 +1,13 @@
+*.pyc
+*.po
+
+.idea/
+
+zzz*.aig
+xxx*.aig
+yyy*.aig
+www*.aig
+
+*.rej
+*.orig
+*~

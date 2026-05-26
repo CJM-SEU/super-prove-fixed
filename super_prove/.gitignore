@@ -1,0 +1,9 @@
+*.pyc
+
+*.aig
+*.blif
+*.i
+
+work/
+backup/
+

@@ -1,0 +1,64 @@
+on: [push]
+
+jobs:
+
+  build:
+
+    runs-on: ubuntu-18.04
+
+    steps:
+
+    - uses: actions/checkout@v2
+      with:
+        submodules: recursive
+
+    - name: install required pacakges
+      run: sudo apt install -y ninja-build libreadline-dev zlib1g-dev python-dev python-setuptools python-pip python-wheel
+
+    - name: Configure CMake
+      run: |
+        mkdir build
+        cd build
+        cmake -G Ninja -D CMAKE_BUILD_TYPE=Release ..
+
+    - name: Build
+      run: |
+        cmake --build build
+
+    - name: Package
+      run: |
+        cmake --build build --target package
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v2
+      with:
+        name: release
+        path: build/super_prove-*-Release.tar.gz
+
+    - name: Create Release
+      if: startsWith(github.event.ref, 'refs/tags')
+      id: create_release
+      uses: actions/create-release@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        tag_name: ${{ github.ref }}
+        release_name: Release ${{ github.ref }}
+        draft: false
+        prerelease: false
+
+    - name: Get Asset Paths
+      id: get_asset
+      run: echo ::set-output name=asset_name::$(cd build ; ls *.tar.gz)
+
+    - name: Upload Release Asset
+      if: startsWith(github.event.ref, 'refs/tags')
+      id: upload-release-asset
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ steps.create_release.outputs.upload_url }}
+        asset_path: build/${{ steps.get_asset.outputs.asset_name }}
+        asset_name: ${{ steps.get_asset.outputs.asset_name }}
+        asset_content_type: application/tar+gzip
