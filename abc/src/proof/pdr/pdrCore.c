@@ -31,6 +31,28 @@ ABC_NAMESPACE_IMPL_START
 
 extern int Gia_ManToBridgeResult( FILE * pFile, int Result, Abc_Cex_t * pCex, int iPoProved );
 extern int Gia_ManToBridgeAbort( FILE * pFile, int Size, unsigned char * pBuffer );
+extern int Gia_ManToBridgeProgress( FILE * pFile, int Size, unsigned char * pBuffer );
+
+static void Pdr_ManReportBridgeProgressOne( FILE * pFile, int prop_no, int depth )
+{
+    char buf[100];
+    sprintf( buf, "property: safe<%d>\nbug-free-depth: %d\n", prop_no, depth );
+    Gia_ManToBridgeProgress( pFile, strlen(buf), (unsigned char *)buf );
+}
+
+static void Pdr_ManReportBridgeProgress( Pdr_Man_t * p, FILE * pFile, int depth )
+{
+    int iPo;
+    if ( p->pPars->vOutMap )
+    {
+        for ( iPo = 0; iPo < Saig_ManPoNum(p->pAig); iPo++ )
+            if ( Vec_IntEntry(p->pPars->vOutMap, iPo) == -2 )
+                Pdr_ManReportBridgeProgressOne( pFile, iPo, depth );
+        return;
+    }
+    for ( iPo = 0; iPo < Saig_ManPoNum(p->pAig); iPo++ )
+        Pdr_ManReportBridgeProgressOne( pFile, iPo, depth );
+}
 
 ////////////////////////////////////////////////////////////////////////
 ///                     FUNCTION DEFINITIONS                         ///
@@ -1063,6 +1085,8 @@ int Pdr_ManSolveInt( Pdr_Man_t * p )
     while ( 1 )
     {
         int fRefined = 0;
+        if ( p->pPars->fUseBridge )
+            Pdr_ManReportBridgeProgress( p, stdout, iFrame );
         if ( p->pPars->fUseAbs && p->vAbsFlops == NULL && iFrame == 1 )
         {
 //            int i, Prio;

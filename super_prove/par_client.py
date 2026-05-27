@@ -193,12 +193,41 @@ class par_client_handler(split.base_redirect_handler):
             if len(self.header) == par_client_handler.HEADER_LEN:
                 m = par_client_handler.HEADER_REGEX.match(self.header)
                 if not m:
-                    raise RuntimeError("Message Error")
-                    self.kill()
+                    data = self.header + self.buffer
+                    m2 = re.search(r'\d{%d} \d{%d} ' %
+                                   (par_client_handler.HEADER_TYPE_LEN,
+                                    par_client_handler.HEADER_SIZE_LEN), data)
+                    if m2:
+                        debug_log = os.getenv('SUPER_DEEP_DEBUG_LOG')
+                        if debug_log:
+                            with open(debug_log, 'a') as fout:
+                                fout.write('skipping non-bridge output before header: %r\n' %
+                                           data[:m2.start()])
+                        self.header = data[m2.start() : m2.start() + par_client_handler.HEADER_LEN]
+                        self.buffer = data[m2.start() + par_client_handler.HEADER_LEN : ]
+                        m = par_client_handler.HEADER_REGEX.match(self.header)
+                    else:
+                        debug_log = os.getenv('SUPER_DEEP_DEBUG_LOG')
+                        if debug_log:
+                            with open(debug_log, 'a') as fout:
+                                fout.write('non-bridge output chunk: %r\n' % self.header)
+                        if os.getenv('SUPER_DEEP_SKIP_NON_BRIDGE_OUTPUT'):
+                            self.header = ""
+                            return
+                        if debug_log:
+                            with open(debug_log, 'a') as fout:
+                                fout.write('bridge message header parse error: %r\n' % self.header)
+                        raise RuntimeError("Message Error")
+                        self.kill()
                 self.type = int(m.group(1))
                 self.size = int(m.group(2))
 
         if self.buffer and ( self.size is None or self.type is None):
+            debug_log = os.getenv('SUPER_DEEP_DEBUG_LOG')
+            if debug_log:
+                with open(debug_log, 'a') as fout:
+                    fout.write('bridge message state error: buffer=%r size=%r type=%r\n' %
+                               (self.buffer, self.size, self.type))
             raise RuntimeError('message error %s - %s - %s'%(str(self.buffer), str(self.size), str(self.type)))
 
         if self.buffer and len(self.content) <= self.size:

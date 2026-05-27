@@ -353,6 +353,16 @@ def super_deep(aig_filename, old_stdout):
     import par_client
     from collections import defaultdict
 
+    aig_filename = os.path.abspath(aig_filename)
+
+    debug_log = os.getenv('SUPER_DEEP_DEBUG_LOG')
+
+    def debug(message):
+        if debug_log:
+            with open(debug_log, 'a') as fout:
+                fout.write(str(message))
+                fout.write('\n')
+
     def bmcs_engine(aig_filename, old_stdout):
 
         def callback(frame, po, result):
@@ -389,11 +399,35 @@ def super_deep(aig_filename, old_stdout):
 
         os._exit(0)
 
+    def abc_command_quote(s):
+        return s.replace('\\', '\\\\').replace('"', '\\"')
+
+    def bmc3_read_args(filename):
+        return ['abc', '-b', '-c',
+                '&read "%s"; &st; &put; bmc3 -a' % abc_command_quote(filename)]
+
+    def pdr_read_args(filename):
+        pdr_cmd = 'pdr'
+        pdr_opts = os.getenv('SUPER_DEEP_PDR_OPTS')
+        if pdr_opts:
+            pdr_cmd += ' ' + pdr_opts
+        return ['abc', '-b', '-c',
+                '&read "%s"; &st; &put; %s ; send_status' %
+                (abc_command_quote(filename), pdr_cmd)]
+
     engines = [
-        ( 'pdr', ['abc', '-b', '-c', '&st; &put; pdr ; send_status'] ),
-        ( 'bmc3', ['abc', '-b', '-c', '&st; &put; bmc3 -a'] ),
-        ( ',bmc', ['bip', ',bmc', '-no-logo', '@@'] ),
+        ( 'pdr', pdr_read_args ),
+        ( 'bmc3', bmc3_read_args ),
+        ( ',bmc', lambda filename: ['bip', ',bmc', '-no-logo', '@@'] ),
     ]
+
+    only_engine = os.getenv('SUPER_DEEP_ONLY_ENGINE')
+    if only_engine:
+        engines = [(name, args_for_file) for name, args_for_file in engines
+                   if name == only_engine]
+        debug('test-only engine filter: %s' % only_engine)
+
+    no_simplified = os.getenv('SUPER_DEEP_NO_SIMPLIFIED')
         
     aig1 = pyaig.read_aiger(aig_filename)
 
@@ -414,10 +448,12 @@ def super_deep(aig_filename, old_stdout):
 
     with temp_filename() as simplified_aig, par_client.make_splitter() as s:
 
-        for name, args in engines:
-            s.fork_handler( par_client.executable_engine(s.loop, aig1, name, args) )
-        
-        s.fork_handler( par_client.forked_engine(s.loop, "&bmcs", lambda : run_bmcs(aig_filename) ) )
+        for name, args_for_file in engines:
+            debug('starting %s: %s' % (name, args_for_file(aig_filename)))
+            s.fork_handler( par_client.executable_engine(s.loop, aig1, name, args_for_file(aig_filename)) )
+
+        if not only_engine or only_engine == '&bmcs':
+            s.fork_handler( par_client.forked_engine(s.loop, "&bmcs", lambda : run_bmcs(aig_filename) ) )
 
         def simplify():
 
@@ -429,7 +465,7 @@ def super_deep(aig_filename, old_stdout):
 
             return simplified_aig
 
-        simplifier_id = s.fork_one( simplify )
+        simplifier_id = None if no_simplified else s.fork_one( simplify )
 
 
         for uid, res in s:
@@ -442,10 +478,13 @@ def super_deep(aig_filename, old_stdout):
                 s.fork_handler( par_client.forked_engine(s.loop, "&bmcs-simplified", lambda : run_bmcs(simplified_aig) ) )
                 
                 aig2 = pyaig.read_aiger(simplified_aig)
-                for name, args in engines:
-                    s.fork_handler( par_client.executable_engine(s.loop, aig2, name + '-simplified', args) )
+                for name, args_for_file in engines:
+                    debug('starting %s-simplified: %s' % (name, args_for_file(simplified_aig)))
+                    s.fork_handler( par_client.executable_engine(s.loop, aig2, name + '-simplified', args_for_file(simplified_aig)) )
 
             if type(res) == par_client.par_engine.bug_free_depth:
+                debug('%s bug_free_depth engine=%s prop_no=%s depth=%s' %
+                      (uid, res.engine, res.prop_no, res.depth))
                 
                 if res.depth > bug_free_depth:
                     if armin_limit is None or bug_free_depth <= bug_free_depth_limit:
@@ -453,6 +492,8 @@ def super_deep(aig_filename, old_stdout):
                     bug_free_depth = res.depth
 
             elif type(res) == par_client.par_engine.property_result:
+                debug('%s property_result engine=%s result=%s depth=%s prop_no=%s' %
+                      (uid, res.engine, res.result, res.depth, res.prop_no))
 
                 if res.result == 'failed':
         
@@ -472,6 +513,8 @@ def super_deep(aig_filename, old_stdout):
                     break
 
             elif type(res) == par_client.par_engine.json_result:
+                debug('%s json_result engine=%s status=%s' %
+                      (uid, res.engine, res.json.get('status')))
 
                 if res.json['status'] == 'SAT':
         
@@ -489,6 +532,13 @@ def super_deep(aig_filename, old_stdout):
                     print >> old_stdout, 'b0'
                     print >> old_stdout, '.'
                     break
+
+            elif type(res) in (par_client.par_engine.start_result,
+                               par_client.par_engine.abort_result):
+                debug('%s %s' % (uid, res))
+
+            else:
+                debug('%s raw_result %r' % (uid, res))
 
     os._exit(0)
 
